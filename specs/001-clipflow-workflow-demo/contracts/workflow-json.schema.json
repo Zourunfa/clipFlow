@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://clipflow.local/specs/workflow-json.schema.json",
+  "title": "ClipFlow Workflow Document",
+  "type": "object",
+  "required": ["version", "id", "name", "savedAt", "assets", "nodes", "edges"],
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "id": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "savedAt": {
+      "type": "string"
+    },
+    "assets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "format", "size", "sizeLabel", "updatedAt"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "format": { "type": "string" },
+          "size": { "type": "number" },
+          "sizeLabel": { "type": "string" },
+          "updatedAt": { "type": "string" }
+        }
+      }
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "type", "position", "data"],
+        "properties": {
+          "id": { "type": "string" },
+          "type": { "type": "string" },
+          "position": {
+            "type": "object",
+            "required": ["x", "y"],
+            "properties": {
+              "x": { "type": "number" },
+              "y": { "type": "number" }
+            }
+          },
+          "data": {
+            "type": "object",
+            "required": ["kind", "title", "description", "category", "accent", "icon", "badges", "config", "status"],
+            "properties": {
+              "kind": { "type": "string" },
+              "title": { "type": "string" },
+              "description": { "type": "string" },
+              "category": { "type": "string" },
+              "accent": { "type": "string" },
+              "icon": { "type": "string" },
+              "badges": {
+                "type": "array",
+                "items": { "type": "string" }
+              },
+              "config": { "type": "object" },
+              "status": { "type": "string" },
+              "lastRunNote": { "type": ["string", "null"] }
+            }
+          }
+        }
+      }
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "source", "target"],
+        "properties": {
+          "id": { "type": "string" },
+          "source": { "type": "string" },
+          "sourceHandle": { "type": ["string", "null"] },
+          "target": { "type": "string" },
+          "targetHandle": { "type": ["string", "null"] }
+        }
+      }
+    }
+  }
+}
