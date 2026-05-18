@@ -4,33 +4,29 @@ import { useEffect, useRef, useState } from 'react';
 import InspectorPanel from './components/InspectorPanel';
 import PaletteSidebar from './components/PaletteSidebar';
 import RunConsole from './components/RunConsole';
+import TimelinePanel from './components/TimelinePanel';
 import TopBar from './components/TopBar';
+import VcNoticeBanner from './components/VcNoticeBanner';
+import VideoPreviewModal from './components/VideoPreviewModal';
 import WorkflowCanvas from './components/WorkflowCanvas';
+import { useWorkflowRunner } from './hooks/useWorkflowRunner';
+import { registerAssetBlob } from './lib/asset-file';
+import { canResolveAssetSource, primeAssetSource } from './lib/asset-session';
+import { subscribeVcStatus } from './lib/desktop-runtime';
+import { autoLayoutNodes } from './lib/layout';
+import { loadTemplates, loadWorkspace, saveTemplates, saveWorkspace } from './lib/storage';
+import { extractThumbnail } from './lib/video-thumbnail';
 import {
-  buildExecutionQueue,
   builtInTemplates,
   cloneTemplate,
   createBlankWorkspace,
   createDocument,
-  createIdleRunState,
-  createLog,
   createNode,
   createTemplateFromWorkflow,
   fileToAsset,
   hydrateDocument,
-  resetNodeExecution,
-  validateWorkflow,
 } from './lib/workflow';
-import { autoLayoutNodes } from './lib/layout';
-import { loadTemplates, loadWorkspace, saveTemplates, saveWorkspace } from './lib/storage';
-import type {
-  AssetItem,
-  ExecutionStatus,
-  RunState,
-  WorkflowNode,
-  WorkflowNodeKind,
-  WorkflowTemplate,
-} from './types/workflow';
+import type { AssetItem, AssetRuntimeState, WorkflowNodeKind, WorkflowTemplate } from './types/workflow';
 
 function loadInitialState() {
   const stored = loadWorkspace();
@@ -40,18 +36,6 @@ function loadInitialState() {
 
   const starter = cloneTemplate(builtInTemplates[0]);
   return createDocument(starter.name, starter.nodes, starter.edges, []);
-}
-
-function markNodesIdleWithNote(note = '') {
-  return (nodes: WorkflowNode[]): WorkflowNode[] =>
-    nodes.map((node) => ({
-      ...node,
-      data: {
-        ...node.data,
-        status: 'idle' as ExecutionStatus,
-        lastRunNote: note,
-      },
-    }));
 }
 
 export default function App() {
@@ -64,114 +48,76 @@ export default function App() {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(initial.nodes[0]?.id ?? null);
   const [fitViewToken, setFitViewToken] = useState(1);
   const [statusMessage, setStatusMessage] = useState('本地自动保存已启用');
-  const [runState, setRunState] = useState<RunState>(createIdleRunState());
+  const [previewAsset, setPreviewAsset] = useState<AssetItem | null>(null);
+  const [vcAvailable, setVcAvailable] = useState<boolean | null>(null);
+  const [assetStates, setAssetStates] = useState<Record<string, AssetRuntimeState>>(
+    () => Object.fromEntries(initial.assets.map((asset) => [asset.id, 'checking'])) as Record<string, AssetRuntimeState>,
+  );
   const assetInputRef = useRef<HTMLInputElement | null>(null);
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
-  const timerRef = useRef<number | null>(null);
 
   const allTemplates = [...builtInTemplates, ...savedTemplates];
   const selectedNode = nodes.find((node) => node.id === selectedNodeId) ?? null;
+
+  const {
+    runState,
+    resetRunState,
+    handleRunWorkflow,
+    handlePauseResume,
+    handleCancelRun,
+  } = useWorkflowRunner({
+    nodes,
+    edges,
+    assets,
+    setNodes,
+    setStatusMessage,
+  });
 
   useEffect(() => {
     saveWorkspace(createDocument(workflowName, nodes, edges, assets));
   }, [workflowName, nodes, edges, assets]);
 
   useEffect(() => {
-    return () => {
-      if (timerRef.current) {
-        window.clearTimeout(timerRef.current);
+    const unsubscribe = subscribeVcStatus(({ available, version }) => {
+      setVcAvailable(available);
+      if (available && version) {
+        setStatusMessage(`VideoCaptioner ${version} 就绪`);
       }
-    };
+    });
+
+    return unsubscribe;
   }, []);
 
   useEffect(() => {
-    if (runState.status !== 'running') {
-      if (timerRef.current) {
-        window.clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
-      return;
+    let cancelled = false;
+
+    if (assets.length === 0) {
+      setAssetStates({});
+      return () => {
+        cancelled = true;
+      };
     }
 
-    if (runState.currentNodeId) {
-      return;
-    }
-
-    if (runState.stepIndex >= runState.queue.length) {
-      setRunState((current) => ({
-        ...current,
-        status: 'completed',
-        progress: 100,
-        completedAt: new Date().toISOString(),
-        logs: [...current.logs, createLog('success', '工作流模拟执行完成，可以继续导出或保存模板。')],
-      }));
-      setStatusMessage('执行完成');
-      return;
-    }
-
-    const nextNodeId = runState.queue[runState.stepIndex];
-    const nextNode = nodes.find((node) => node.id === nextNodeId);
-    if (!nextNode) {
-      return;
-    }
-
-    setNodes((current) =>
-      current.map((node) =>
-        node.id === nextNodeId
-          ? {
-              ...node,
-              data: {
-                ...node.data,
-                status: 'running' as ExecutionStatus,
-                lastRunNote: '模拟处理中',
-              },
-            }
-          : node,
-      ),
+    setAssetStates((current) =>
+      Object.fromEntries(
+        assets.map((asset) => [asset.id, current[asset.id] === 'ready' ? 'ready' : 'checking']),
+      ) as Record<string, AssetRuntimeState>,
     );
-    setRunState((current) => ({
-      ...current,
-      currentNodeId: nextNodeId,
-      logs: [...current.logs, createLog('info', `开始执行：${nextNode.data.title}`)],
-    }));
-    setStatusMessage(`执行中：${nextNode.data.title}`);
 
-    timerRef.current = window.setTimeout(() => {
-      setNodes((current) =>
-        current.map((node) =>
-          node.id === nextNodeId
-            ? {
-                ...node,
-                data: {
-                  ...node.data,
-                  status: 'success' as ExecutionStatus,
-                  lastRunNote: '模拟成功',
-                },
-              }
-            : node,
-        ),
-      );
-      setRunState((current) => {
-        const progress = Math.round(((current.stepIndex + 1) / current.queue.length) * 100);
-        return {
-          ...current,
-          currentNodeId: undefined,
-          stepIndex: current.stepIndex + 1,
-          progress,
-          logs: [...current.logs, createLog('success', `${nextNode.data.title} 已完成模拟执行`)],
-        };
-      });
-    }, 850);
-  }, [nodes, runState, setNodes]);
+    void Promise.all(
+      assets.map(async (asset) => [asset.id, (await canResolveAssetSource(asset)) ? 'ready' : 'missing'] as const),
+    ).then((entries) => {
+      if (cancelled) {
+        return;
+      }
 
-  function resetRunState(nextState?: RunState) {
-    if (timerRef.current) {
-      window.clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
+      setAssetStates(Object.fromEntries(entries) as Record<string, AssetRuntimeState>);
+    });
 
-    setRunState(nextState ?? createIdleRunState());
-  }
+    return () => {
+      cancelled = true;
+    };
+  }, [assets]);
 
   function handleAddNode(kind: WorkflowNodeKind, position?: { x: number; y: number }) {
     const node = createNode(kind, position ?? { x: 120 + nodes.length * 36, y: 120 + nodes.length * 26 });
@@ -268,6 +214,13 @@ export default function App() {
       return;
     }
 
+    const updates: Record<string, string | number | boolean> = { [key]: value };
+
+    if (key === 'assetId' && typeof value === 'string') {
+      const boundAsset = assets.find((asset) => asset.id === value);
+      updates['filePath'] = boundAsset?.filePath ?? '';
+    }
+
     setNodes((current) =>
       current.map((node) =>
         node.id === selectedNodeId
@@ -277,7 +230,7 @@ export default function App() {
                 ...node.data,
                 config: {
                   ...node.data.config,
-                  [key]: value,
+                  ...updates,
                 },
                 lastRunNote: '',
               },
@@ -285,106 +238,6 @@ export default function App() {
           : node,
       ),
     );
-  }
-
-  function handlePauseResume() {
-    if (runState.status === 'running') {
-      if (timerRef.current) {
-        window.clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
-      setRunState((current) => ({
-        ...current,
-        status: 'paused',
-        logs: [...current.logs, createLog('warn', '模拟执行已暂停')],
-      }));
-      setStatusMessage('执行已暂停');
-      return;
-    }
-
-    if (runState.status === 'paused') {
-      setRunState((current) => {
-        const resumedNodeId = current.currentNodeId;
-        if (resumedNodeId) {
-          setNodes((nodeList) =>
-            nodeList.map((node) =>
-              node.id === resumedNodeId
-                ? {
-                    ...node,
-                    data: {
-                      ...node.data,
-                      status: 'queued' as ExecutionStatus,
-                    },
-                  }
-                : node,
-            ),
-          );
-        }
-
-        return {
-          ...current,
-          status: 'running',
-          currentNodeId: undefined,
-          logs: [...current.logs, createLog('info', '模拟执行已恢复')],
-        };
-      });
-      setStatusMessage('继续执行中');
-    }
-  }
-
-  function handleCancelRun() {
-    resetRunState({
-      ...createIdleRunState(),
-      status: 'cancelled',
-      logs: [createLog('warn', '本次模拟执行已取消')],
-    });
-    setNodes(markNodesIdleWithNote('已取消'));
-    setStatusMessage('执行已取消');
-  }
-
-  function handleRunWorkflow() {
-    const issues = validateWorkflow(nodes, edges, assets);
-    if (issues.length > 0) {
-      const issueMap = new Map(issues.filter((issue) => issue.nodeId).map((issue) => [issue.nodeId!, issue.message]));
-      setNodes((current) =>
-        current.map((node) => ({
-          ...node,
-          data: {
-            ...node.data,
-            status: (issueMap.has(node.id) ? 'blocked' : 'idle') as ExecutionStatus,
-            lastRunNote: issueMap.get(node.id) ?? '',
-          },
-        })),
-      );
-      resetRunState({
-        ...createIdleRunState(),
-        status: 'blocked',
-        logs: issues.map((issue) => createLog(issue.level, issue.message)),
-      });
-      setStatusMessage('存在未完成配置，已阻止执行');
-      return;
-    }
-
-    const queue = buildExecutionQueue(nodes, edges);
-    setNodes((current) =>
-      current.map((node) => ({
-        ...node,
-        data: {
-          ...node.data,
-          status: (queue.includes(node.id) ? 'queued' : 'idle') as ExecutionStatus,
-          lastRunNote: queue.includes(node.id) ? '等待执行' : '',
-        },
-      })),
-    );
-    setRunState({
-      status: 'running',
-      queue,
-      stepIndex: 0,
-      progress: 0,
-      logs: [createLog('info', `开始模拟执行，共 ${queue.length} 个节点。`)],
-      startedAt: new Date().toISOString(),
-    });
-    setStatusMessage('工作流执行已开始');
   }
 
   function handleImportAssetsClick() {
@@ -409,25 +262,64 @@ export default function App() {
     setStatusMessage('工作流 JSON 已导出');
   }
 
-  function handleAssetInputChange(event: React.ChangeEvent<HTMLInputElement>) {
+  async function handleAssetInputChange(event: React.ChangeEvent<HTMLInputElement>) {
     const fileList = event.target.files;
     if (!fileList || fileList.length === 0) {
       return;
     }
 
     const nextAssets = [...assets];
+    let importedCount = 0;
+    let reboundCount = 0;
+
     for (const file of Array.from(fileList)) {
-      const asset = fileToAsset(file);
-      const duplicate = nextAssets.some(
-        (item) => item.name === asset.name && item.size === asset.size && item.updatedAt === asset.updatedAt,
+      const importedAsset = fileToAsset(file);
+      const duplicateIndex = nextAssets.findIndex(
+        (item) =>
+          item.name === importedAsset.name &&
+          item.size === importedAsset.size &&
+          item.updatedAt === importedAsset.updatedAt,
       );
-      if (!duplicate) {
+      const asset =
+        duplicateIndex >= 0
+          ? {
+              ...nextAssets[duplicateIndex],
+              format: importedAsset.format,
+              size: importedAsset.size,
+              sizeLabel: importedAsset.sizeLabel,
+              updatedAt: importedAsset.updatedAt,
+              filePath: importedAsset.filePath ?? nextAssets[duplicateIndex].filePath,
+            }
+          : importedAsset;
+
+      registerAssetBlob(asset.id, file, file.name);
+      await primeAssetSource(asset);
+
+      try {
+        const { thumbnail, duration } = await extractThumbnail(file);
+        asset.thumbnail = thumbnail;
+        asset.duration = duration;
+      } catch {
+        // Non-video files or metadata decode failures are ignored for the demo.
+      }
+
+      if (duplicateIndex >= 0) {
+        nextAssets[duplicateIndex] = asset;
+        reboundCount += 1;
+      } else {
         nextAssets.push(asset);
+        importedCount += 1;
       }
     }
 
     setAssets(nextAssets);
-    setStatusMessage(`已导入 ${nextAssets.length - assets.length} 个新素材`);
+    if (importedCount > 0 && reboundCount > 0) {
+      setStatusMessage(`已导入 ${importedCount} 个新素材，并恢复 ${reboundCount} 个已有素材`);
+    } else if (reboundCount > 0) {
+      setStatusMessage(`已恢复 ${reboundCount} 个已有素材的文件本体`);
+    } else {
+      setStatusMessage(`已导入 ${importedCount} 个新素材`);
+    }
     event.target.value = '';
   }
 
@@ -458,6 +350,12 @@ export default function App() {
 
   return (
     <div className="app-shell">
+      {vcAvailable === false ? (
+        <VcNoticeBanner
+          onInstallClick={() => window.open('https://github.com/WEIFENG2333/VideoCaptioner', '_blank')}
+        />
+      ) : null}
+
       <TopBar
         onAutoLayout={handleAutoLayout}
         onCancelRun={handleCancelRun}
@@ -479,12 +377,16 @@ export default function App() {
       <main className="studio-layout">
         <PaletteSidebar
           assets={assets}
+          assetStates={assetStates}
           onAddNode={handleAddNode}
           onLoadTemplate={handleLoadTemplate}
+          onPreviewAsset={setPreviewAsset}
           templates={allTemplates}
         />
 
         <section className="canvas-stage">
+          <RunConsole nodes={nodes} runState={runState} />
+
           <WorkflowCanvas
             edges={edges}
             fitViewToken={fitViewToken}
@@ -495,16 +397,52 @@ export default function App() {
             onNodesChange={onNodesChange}
             onSelectNode={setSelectedNodeId}
           />
-          <RunConsole nodes={nodes} runState={runState} />
+
+          {selectedNode?.data.kind === 'trimClip' ? (
+            (() => {
+              const videoInputEdge = edges.find(
+                (edge) => edge.target === selectedNode.id && edge.targetHandle === 'video',
+              );
+              const videoInputNode = videoInputEdge
+                ? nodes.find((node) => node.id === videoInputEdge.source)
+                : null;
+              const boundAssetId = videoInputNode?.data.config['assetId'];
+              const boundAsset =
+                typeof boundAssetId === 'string'
+                  ? assets.find((asset) => asset.id === boundAssetId) ?? null
+                  : null;
+
+              return (
+                <TimelinePanel
+                  asset={boundAsset}
+                  duration={boundAsset?.duration ?? 0}
+                  endTime={(selectedNode.data.config['endTime'] as string) ?? '00:00:00'}
+                  startTime={(selectedNode.data.config['startTime'] as string) ?? '00:00:00'}
+                  onChange={(start, end) => {
+                    handleChangeNodeConfig('startTime', start);
+                    handleChangeNodeConfig('endTime', end);
+                  }}
+                />
+              );
+            })()
+          ) : null}
         </section>
 
         <InspectorPanel
           assets={assets}
+          assetStates={assetStates}
           node={selectedNode}
           onChangeConfig={handleChangeNodeConfig}
           onDeleteNode={handleDeleteNode}
         />
       </main>
+
+      {previewAsset ? (
+        <VideoPreviewModal
+          asset={previewAsset}
+          onClose={() => setPreviewAsset(null)}
+        />
+      ) : null}
 
       <input
         accept="video/*,.mp4,.mov,.avi,.wmv,.mkv"

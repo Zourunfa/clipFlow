@@ -1,11 +1,12 @@
 import { Trash2 } from 'lucide-react';
 
 import { catalogMap } from '../data/catalog';
-import type { AssetItem, ConfigField, WorkflowNode } from '../types/workflow';
+import type { AssetItem, AssetRuntimeState, ConfigField, WorkflowNode } from '../types/workflow';
 
 type InspectorPanelProps = {
   node: WorkflowNode | null;
   assets: AssetItem[];
+  assetStates: Record<string, AssetRuntimeState>;
   onChangeConfig: (key: string, value: string | number | boolean) => void;
   onDeleteNode: () => void;
 };
@@ -14,11 +15,13 @@ function FieldControl({
   field,
   value,
   assets,
+  assetStates,
   onChange,
 }: {
   field: ConfigField;
   value: string | number | boolean | undefined;
   assets: AssetItem[];
+  assetStates: Record<string, AssetRuntimeState>;
   onChange: (value: string | number | boolean) => void;
 }) {
   if (field.type === 'textarea') {
@@ -97,6 +100,11 @@ function FieldControl({
       {assets.map((asset) => (
         <option key={asset.id} value={asset.id}>
           {asset.name}
+          {assetStates[asset.id] === 'missing'
+            ? '（需重新导入）'
+            : assetStates[asset.id] === 'checking'
+              ? '（检查中）'
+              : ''}
         </option>
       ))}
     </select>
@@ -106,6 +114,7 @@ function FieldControl({
 export default function InspectorPanel({
   node,
   assets,
+  assetStates,
   onChangeConfig,
   onDeleteNode,
 }: InspectorPanelProps) {
@@ -145,23 +154,38 @@ export default function InspectorPanel({
 
       <section className="inspector-section">
         <div className="inspector-section__title">配置</div>
-        {definition.fields.map((field) => (
-          <label className="inspector-field" key={field.key}>
-            <div className="inspector-label">
-              <span>
-                {field.label}
-                {field.required ? ' *' : ''}
-              </span>
-              {field.helper ? <small>{field.helper}</small> : null}
-            </div>
-            <FieldControl
-              assets={assets}
-              field={field}
-              onChange={(value) => onChangeConfig(field.key, value)}
-              value={node.data.config[field.key]}
-            />
-          </label>
-        ))}
+        {definition.fields.map((field) => {
+          const currentValue = node.data.config[field.key];
+          const selectedAssetId =
+            field.type === 'asset' && typeof currentValue === 'string'
+              ? currentValue
+              : '';
+          const selectedAssetState = selectedAssetId ? assetStates[selectedAssetId] : undefined;
+
+          return (
+            <label className="inspector-field" key={field.key}>
+              <div className="inspector-label">
+                <span>
+                  {field.label}
+                  {field.required ? ' *' : ''}
+                </span>
+                {field.helper ? <small>{field.helper}</small> : null}
+              </div>
+              <FieldControl
+                assets={assets}
+                assetStates={assetStates}
+                field={field}
+                onChange={(value) => onChangeConfig(field.key, value)}
+                value={currentValue}
+              />
+              {field.type === 'asset' && selectedAssetState === 'missing' ? (
+                <div className="inspector-inline-hint inspector-inline-hint--warning">
+                  当前只恢复了素材记录，文件本体没有在本会话中恢复。请重新导入该视频后再运行。
+                </div>
+              ) : null}
+            </label>
+          );
+        })}
       </section>
 
       <section className="inspector-section">

@@ -101,6 +101,8 @@ export type WorkflowNodeData = {
   config: Record<string, string | number | boolean>;
   status: ExecutionStatus;
   lastRunNote?: string;
+  /** Internal: subtitle SRT content produced by subtitleRecognize (Electron VideoCaptioner) */
+  subtitleContent?: string;
 };
 
 export type WorkflowNode = Node<WorkflowNodeData, 'workflow'>;
@@ -113,7 +115,12 @@ export type AssetItem = {
   size: number;
   sizeLabel: string;
   updatedAt: string;
+  filePath?: string; // Electron: real file path for VideoCaptioner CLI
+  thumbnail?: string; // base64 JPEG or blob: URL for video thumbnail
+  duration?: number;  // video duration in seconds
 };
+
+export type AssetRuntimeState = 'checking' | 'ready' | 'missing';
 
 export type WorkflowTemplate = {
   id: string;

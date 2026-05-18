@@ -1,0 +1,57 @@
+appId: com.clipflow.desktop
+productName: ClipFlow
+copyright: Copyright © 2026 ClipFlow
+
+# Build output directory
+directories:
+  output: release
+  buildResources: build
+
+# Files to include in the app
+files:
+  - dist/**/*
+  - src-electron/**/*
+  - "!src-electron/**/*.map"
+  - "!**/*.map"
+
+# Extra resources (optional)
+# extraResources: []
+
+# macOS
+mac:
+  category: public.app-category.video
+  target:
+    - dmg
+    - zip
+  artifactName: "${productName}-${version}-mac-${arch}.${ext}"
+  # harden runtime to require the app be properly signed
+  # set to false during development if you don't have signing certs
+  # hardenedRuntime: true
+
+# Windows
+win:
+  target:
+    - nsis
+  artifactName: "${productName}-${version}-win-${arch}.${ext}"
+  # nsis installer options
+  nsis:
+    oneClick: false
+    perMachine: false
+    allowToChangeInstallationDirectory: true
+    installerIcon: build/icon.ico
+    uninstallerIcon: build/icon.ico
+    installerHeaderIcon: build/icon.ico
+
+# Linux
+linux:
+  target:
+    - AppImage
+  category: Video
+  artifactName: "${productName}-${version}-linux-${arch}.${ext}"
+
+# Asar packaging (default: true)
+# Disable only if you need to modify bundled files at runtime
+asar: true
+
+# For CI — fail builds on missing icon
+# icon: build/icon

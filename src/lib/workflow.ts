@@ -300,6 +300,8 @@ export function fileToAsset(file: File): AssetItem {
     size: file.size,
     sizeLabel: formatBytes(file.size),
     updatedAt: new Date(file.lastModified).toISOString(),
+    // Electron exposes the real file path on File objects
+    filePath: (file as File & { path?: string }).path,
   };
 }
 
@@ -358,6 +360,27 @@ export function buildExecutionQueue(nodes: WorkflowNode[], edges: WorkflowEdge[]
   return ordered;
 }
 
+function canReachNode(
+  sourceId: string,
+  targetId: string,
+  edges: WorkflowEdge[],
+  visited = new Set<string>(),
+): boolean {
+  if (sourceId === targetId) {
+    return true;
+  }
+
+  if (visited.has(sourceId)) {
+    return false;
+  }
+
+  visited.add(sourceId);
+
+  return edges
+    .filter((edge) => edge.source === sourceId)
+    .some((edge) => canReachNode(edge.target, targetId, edges, visited));
+}
+
 export function validateWorkflow(
   nodes: WorkflowNode[],
   edges: WorkflowEdge[],
@@ -408,6 +431,10 @@ export function validateWorkflow(
     }
 
     const incoming = getIncomingEdges(node.id, edges);
+    const connectedInputLabels = definition.inputs
+      .filter((input) => incoming.some((edge) => edge.targetHandle === input.id))
+      .map((input) => input.label);
+
     for (const input of definition.inputs) {
       if (!input.required) {
         continue;
@@ -415,12 +442,30 @@ export function validateWorkflow(
 
       const matched = incoming.some((edge) => edge.targetHandle === input.id);
       if (!matched) {
+        const connectedSummary = connectedInputLabels.length
+          ? `，当前已连接：${connectedInputLabels.join('、')}`
+          : '';
         issues.push({
           nodeId: node.id,
           level: 'warn',
-          message: `${definition.title} 缺少输入连线：${input.label}`,
+          message: `${definition.title} 缺少输入连线：${input.label}${connectedSummary}`,
         });
       }
+    }
+  }
+
+  const exportNodes = nodes.filter((node) => node.data.kind === 'exportVideo');
+  for (const burnNode of nodes.filter((node) => node.data.kind === 'subtitleBurn')) {
+    const feedsAnyExport = exportNodes.some((exportNode) =>
+      canReachNode(burnNode.id, exportNode.id, edges),
+    );
+
+    if (exportNodes.length > 0 && !feedsAnyExport) {
+      issues.push({
+        nodeId: burnNode.id,
+        level: 'warn',
+        message: '字幕烧录的输出没有连接到导出链路，成片可能仍是未烧录字幕的视频。',
+      });
     }
   }
 

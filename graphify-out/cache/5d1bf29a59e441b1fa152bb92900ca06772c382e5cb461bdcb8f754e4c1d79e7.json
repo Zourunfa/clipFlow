@@ -1,0 +1,1 @@
+{"nodes": [{"id": "workflow", "label": "workflow.ts", "file_type": "code", "source_file": "src/types/workflow.ts", "source_location": "L1"}], "edges": [{"source": "workflow", "target": "react", "relation": "imports_from", "confidence": "EXTRACTED", "source_file": "src/types/workflow.ts", "source_location": "L1", "weight": 1.0}]}
